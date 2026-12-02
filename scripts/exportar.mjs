@@ -19,6 +19,7 @@ import { conectar } from './lib/sessao.mjs';
 import { exportarRelatorio, RELATORIOS, norm, soDigitos } from './lib/elaw.mjs';
 import { argumentos, pastas, gravarControle, dataISO, hojeBR } from './lib/lote.mjs';
 import { lerHistorico, jaEnviada } from './lib/historico.mjs';
+import { abrirExecucao } from './lib/log.mjs';
 
 const a = argumentos();
 const base = path.resolve(a.base || path.join(os.homedir(), 'Projetos Claude', 'Análise de Condenações'));
@@ -33,6 +34,10 @@ if (fs.existsSync(P.controle) && !a.substituir) {
   process.exit(1);
 }
 for (const d of [P.planilhas, P.processos, P.textos, P.ia]) fs.mkdirSync(d, { recursive: true });
+// registro de diagnóstico: cópia dos relatórios como vieram do eLaw e a decisão sobre cada PA (lib/log.mjs)
+const log = abrirExecucao({ base, lote, etapa: 'exportar' });
+// data e hora como estão na célula do relatório (o Excel não guarda fuso): 2026-11-09 11:29
+const dataHora = (v) => (v instanceof Date && !Number.isNaN(v.getTime()) ? v.toISOString().slice(0, 16).replace('T', ' ') : String(v ?? '').trim());
 
 const valor = (c) => (c && typeof c === 'object' && !(c instanceof Date) ? (c.text ?? c.result ?? (c.richText ? c.richText.map((r) => r.text).join('') : '')) : c);
 const brData = (iso) => { const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; };
@@ -69,11 +74,13 @@ try {
     periodo = { de: a.de, ate: a.ate };
     if (a['arquivo-condenacoes']) fs.copyFileSync(a['arquivo-condenacoes'], arqCond);
     else { const r = await exportar(RELATORIOS.condenacoes, arqCond, { de: a.de, ate: a.ate }); filtrosCond = r.filtros; linhasElawCond = r.linhas; }
+    log.copiar(arqCond, `Análise de Condenações (${a['arquivo-condenacoes'] ? 'exportado à mão' : 'como veio do eLaw'}).xlsx`);
   } else {
     // ---- padrão: PAs em Análise de Recurso
     const arqRec = path.join(P.planilhas, `PAs em Análise de Recurso - ${hoje}.xlsx`);
     if (a['arquivo-recurso']) fs.copyFileSync(a['arquivo-recurso'], arqRec);
     else await exportar(RELATORIOS.analiseRecurso, arqRec);
+    log.copiar(arqRec, `PAs em Análise de Recurso (${a['arquivo-recurso'] ? 'exportado à mão' : 'como veio do eLaw'}).xlsx`);
     const rec = await lerPlanilha(arqRec, (v) => v.includes('ID DA PA') && v.includes('STATUS PA'));
     if (!rec.linhaCab) throw new Error('o relatório de Análise de Recurso não tem o cabeçalho esperado (colunas ID da PA e Status PA)');
     const ci = (n) => rec.cab.indexOf(n);
@@ -81,6 +88,7 @@ try {
       paId: String(v[ci('ID DA PA')] ?? '').trim(), status: String(v[ci('STATUS PA')] ?? '').trim(), resultado: String(v[ci('RESULTADO DA PA')] ?? '').trim(),
       processo: String(v[ci('NUMERO DO PROCESSO')] ?? '').trim(), processoIdElaw: String(v[ci('ID DO PROCESSO')] ?? '').trim(), npc: String(v[ci('NPC')] ?? '').trim(),
       celula: String(v[ci('CELULA')] ?? '').trim(), cadastro: dataISO(v[ci('DATA DE CADASTRO')]),
+      cadastroHora: dataHora(v[ci('DATA DE CADASTRO')]), atualizacao: dataHora(v[ci('DATA DE ATUALIZACAO')]),
     })).filter((x) => x.paId);
     const naEtapa = todas.filter((x) => /AN[AÁ]LISE D?E? ?RECURSO/i.test(norm(x.status)));
     const sentencas = naEtapa.filter((x) => norm(x.resultado) === 'SENTENCA');
@@ -105,6 +113,19 @@ try {
     };
     console.log(`PAs em Análise de Recurso (Vivo e Vivo ES): ${naEtapa.length} · de sentença: ${sentencas.length}${infoRecurso.semResultado ? ` · sem resultado preenchido: ${infoRecurso.semResultado}` : ''} · já enviadas em dias anteriores: ${anteriores.length}${a['incluir-anteriores'] ? ' (incluídas, --incluir-anteriores)' : ''} · novas: ${sentencas.length - anteriores.length}`);
     for (const [cel, c] of Object.entries(porCelula)) console.log(`  ${cel}: ${c.sentencas} de sentença · ${c.jaEnviadas} já enviada(s) · ${c.novas} nova(s)`);
+    // registro: o que o relatório mostrou de cada PA e por que ela ficou fora (as selecionadas são registradas
+    // depois do Análise de Condenações, com as linhas encontradas)
+    const selecionada = new Set(pasSelecionadas.map((x) => x.paId));
+    for (const x of todas) {
+      if (selecionada.has(x.paId)) continue;
+      let motivo;
+      if (!/AN[AÁ]LISE D?E? ?RECURSO/i.test(norm(x.status))) motivo = `status "${x.status}" (o robô só pega Análise de Recurso)`;
+      else if (!x.resultado) motivo = 'resultado da PA não preenchido (o robô só pega sentença)';
+      else if (norm(x.resultado) !== 'SENTENCA') motivo = `resultado "${x.resultado}" (o robô só pega sentença)`;
+      else { const h = jaEnviada(hist, x.paId, nomeLote); motivo = h ? `já saiu na planilha de ${h.data} (controle de carga)` : 'fora do lote'; }
+      log.pa({ paId: x.paId, processo: x.processo, celula: x.celula, status: x.status, resultado: x.resultado, cadastro: x.cadastroHora, atualizacao: x.atualizacao, decisao: 'fora', motivo });
+    }
+    log.resumo({ modo, recurso: { ...infoRecurso, anteriores: anteriores.map((y) => y.paId) }, selecionadas: [...selecionada] });
     if (!pasSelecionadas.length) {
       gravarControle(lote, { versao: 2, modo, criado: new Date().toISOString(), base, origem: { recurso: infoRecurso }, linhas: [], semLinha: [] });
       console.log('Nenhuma PA nova para analisar hoje. O lote foi registrado vazio.');
@@ -115,6 +136,7 @@ try {
     periodo = { de: brData(desde), ate: brData(hoje) };
     if (a['arquivo-condenacoes']) fs.copyFileSync(a['arquivo-condenacoes'], arqCond);
     else { const r = await exportar(RELATORIOS.condenacoes, arqCond, periodo); filtrosCond = r.filtros; linhasElawCond = r.linhas; }
+    log.copiar(arqCond, `Análise de Condenações (${a['arquivo-condenacoes'] ? 'exportado à mão' : 'como veio do eLaw'}).xlsx`);
   }
 
   // Análise de Condenações: cabeçalho e colunas
@@ -142,7 +164,13 @@ try {
     for (const r of cond.linhas) { const l = linhaDe(r); const k = soDigitos(l.processo); if (k) (porProcesso.get(k) || porProcesso.set(k, []).get(k)).push(l); }
     for (const pa of pasSelecionadas) {
       const cands = porProcesso.get(soDigitos(pa.processo)) || [];
-      if (!cands.length) { semLinha.push(pa); continue; }
+      const comum = { paId: pa.paId, processo: pa.processo, celula: pa.celula, status: pa.status, resultado: pa.resultado, cadastro: pa.cadastroHora, atualizacao: pa.atualizacao };
+      if (!cands.length) {
+        semLinha.push(pa);
+        log.pa({ ...comum, decisao: 'fora', motivo: `sem linha no Análise de Condenações (preenchimento de ${periodo?.de} a ${periodo?.ate}; ${cond.linhas.length} linha(s) exportadas); volta na próxima execução` });
+        continue;
+      }
+      log.pa({ ...comum, decisao: 'no lote', motivo: `${cands.length} linha(s) no Análise de Condenações`, linhasAC: cands.map((l) => ({ linha: l.linha, dataPublicacao: l.dataPublicacao, tipoSentenca: l.tipoSentenca })) });
       // mais de uma linha do mesmo processo: o coletar confere a data de publicação da PA e descarta as outras
       for (const l of cands) linhas.push({ n: linhas.length + 1, ...l, paId: pa.paId, processoIdElaw: pa.processoIdElaw, celula: pa.celula, cadastroPA: pa.cadastro, situacao: 'pendente', tentativas: 0, obs: [] });
     }
@@ -153,10 +181,12 @@ try {
     origem: { arquivo: path.relative(lote, arqCond), filtros: filtrosCond, linhasElaw: linhasElawCond, linhaCabecalho: cond.linhaCab, colunas: C, recurso: infoRecurso },
     linhas, semLinha,
   });
+  log.resumo({ modo, periodo, filtrosCondenacoes: filtrosCond, linhasCondenacoes: cond.linhas.length, linhasNoLote: linhas.length, semLinha: semLinha.map((x) => x.paId), recurso: infoRecurso ? { ...infoRecurso, anteriores: infoRecurso.anteriores.map((y) => y.paId) } : null });
   console.log(`Análise de Condenações${periodo ? ` (preenchimento de ${periodo.de} a ${periodo.ate})` : ''}: ${cond.linhas.length} linha(s).`);
   console.log(`Lote: ${linhas.length} linha(s) para analisar${modo === 'analise-recurso' ? ` de ${pasSelecionadas.length} PA(s)` : ''}.${semLinha.length ? ` ${semLinha.length} PA(s) sem linha no Análise de Condenações (vão para o Resumo): ${semLinha.map((x) => x.paId).join(', ')}.` : ''}`);
   console.log(`Próximo passo: node scripts/coletar.mjs --lote "${lote}"`);
 } catch (e) {
+  try { log.resumo({ falha: e.message }); } catch { /* o registro não pode esconder a falha */ }
   console.log(`FALHA: ${e.message}`);
   console.log('Alternativa: exporte à mão no eLaw e rode de novo com --arquivo-recurso / --arquivo-condenacoes.');
   process.exitCode = e.code === 'SESSAO' ? 3 : 2;

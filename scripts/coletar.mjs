@@ -8,6 +8,7 @@ import { conectar, garantirLogado } from './lib/sessao.mjs';
 import { buscarProcessoPorNpc, listarPAs, lerPA, listarDocumentosProcesso, baixarDocumento, lerAdvogadoAdverso, ultimoValorNoHistorico, norm, soDigitos } from './lib/elaw.mjs';
 import { extrairTexto, textoParaIA, advogadosDoCabecalho, extrairOABs } from './lib/textos.mjs';
 import { argumentos, pastas, lerControle, gravarControle, nomeSeguro, dataISO } from './lib/lote.mjs';
+import { abrirExecucao } from './lib/log.mjs';
 
 const a = argumentos();
 if (!a.lote) { console.log('uso: node scripts/coletar.mjs --lote <pasta> [--limite N] [--linhas 1,2] [--refazer-falhas]'); process.exit(1); }
@@ -22,6 +23,11 @@ let fila = ctl.linhas.filter((l) => (escolhidas ? escolhidas.has(l.n) : true) &&
   ((a.refazer && escolhidas) || l.situacao === 'pendente' || (l.situacao === 'falha' && (a['refazer-falhas'] || l.tentativas < MAX_TENT))));
 if (a.limite) fila = fila.slice(0, Number(a.limite));
 if (!fila.length) { console.log('Nada a coletar neste lote.'); process.exit(0); }
+
+// registro de diagnóstico (lib/log.mjs): a página de cada PA como estava na coleta e o resultado de cada linha
+const log = abrirExecucao({ base: ctl.base || path.dirname(lote), lote, etapa: 'coletar' });
+// quando a PA entrou em "Análise de Recurso", pelo histórico da PA ("Status … atualizado(a) de 'X' para 'Análise Recurso'")
+const entradaNaEtapa = (historico) => (historico || []).filter((h) => /status/i.test(h.campo) && /an[aá]lise/i.test(h.para)).map((h) => h.quando).pop() || '';
 
 // Acórdãos não entram nesta planilha (definido pelo escritório em 11/11/2026).
 const RESULTADOS_PA = /^SENTENCA$/;
@@ -48,11 +54,13 @@ try {
       if (l.paId) {
         // Modo padrão (v1.1): a PA veio do relatório "PA'S- Análise de Recurso" — vai direto ao detalhe dela.
         detalhe = await lerPA(page, l.paId);
+        log.guardar(`PA ${l.paId} - linha ${l.n} - detalhe.html`, detalhe.html || '');
         const c0 = detalhe.campos;
         const datas = [dataISO(c0['Data da Publicação']), ...detalhe.documentos.map((x) => dataISO(x.dataPublicacao))].filter(Boolean);
         if (l.dataPublicacao && datas.length && !datas.includes(l.dataPublicacao)) {
           // o processo tem outra sentença no Análise de Condenações: esta linha não é a da PA em análise
           l.situacao = 'descartada'; l.motivo = `linha de outra sentença do mesmo processo (publicação ${l.dataPublicacao}; a PA ${l.paId} é de ${datas[0]})`;
+          log.pa({ paId: l.paId, processo: l.processo, celula: l.celula, linha: l.n, decisao: 'descartada', motivo: l.motivo, statusPA: c0.Status || '', datasDaPA: datas, entrouNaEtapa: entradaNaEtapa(detalhe.historico) });
           console.log(`${rot}: descartada — ${l.motivo}`);
           gravarControle(lote, ctl);
           continue;
@@ -148,10 +156,17 @@ try {
         cabecalho: advogadosDoCabecalho(paginas),
       };
       l.situacao = 'coletada'; l.coletadaEm = new Date().toISOString(); feitas++;
+      log.pa({
+        paId: l.paId || pa.id, processo: l.processo, celula: l.celula, linha: l.n, decisao: 'coletada', statusPA: l.pa.status,
+        entrouNaEtapa: entradaNaEtapa(detalhe.historico), dataPublicacaoPA: l.pa.dataPublicacao, dataPublicacaoLinha: l.dataPublicacao,
+        sugestaoDispensa: l.pa.sugestaoDispensa || '', interporRecurso: l.pa.interporRecurso, documentos: l.documentos.map((d) => `${d.tipo} (${d.id})`), fonteDecisao: l.fonteDecisao,
+        advogadoElaw: l.advogados.elaw?.nome || '', obs: l.obs,
+      });
       console.log(`${rot}: ok — PA ${pa.id} (${l.pa.status || tipoPA}; sugestão de dispensa: ${l.pa.sugestaoDispensa || 'sem registro'}; recurso: ${l.pa.interporRecurso || 'em branco'}) · ${l.documentos.length} documento(s) · decisão: ${l.fonteDecisao} · advogado: ${l.advogados.elaw ? 'eLaw' : ''}${l.advogados.cabecalho.length ? `${l.advogados.elaw ? ' + ' : ''}decisão` : ''}${!l.advogados.elaw && !l.advogados.cabecalho.length ? 'não achado (a IA procura)' : ''}`);
     } catch (e) {
       if (e.code === 'SESSAO') { gravarControle(lote, ctl); throw e; }
       l.situacao = 'falha'; l.tentativas = (l.tentativas || 0) + 1; l.motivo = e.message; falhas++;
+      log.pa({ paId: l.paId || '', processo: l.processo, celula: l.celula, linha: l.n, decisao: 'falha', motivo: e.message, tentativa: l.tentativas });
       console.log(`${rot}: FALHA (tentativa ${l.tentativas}) — ${e.message}`);
     }
     gravarControle(lote, ctl);
@@ -164,6 +179,7 @@ try {
 } finally {
   browser.disconnect();
   const t = ctl.linhas.reduce((m, l) => ((m[l.situacao] = (m[l.situacao] || 0) + 1), m), {});
+  log.resumo({ linhasNestaExecucao: fila.map((l) => l.n), coletadas: feitas, conferir, falhas, noLote: t });
   console.log(`\nNesta execução: ${feitas} coletada(s), ${conferir} para conferir, ${falhas} falha(s). No lote: ${Object.entries(t).map(([k, v]) => `${k} ${v}`).join(' · ')}.`);
 }
 

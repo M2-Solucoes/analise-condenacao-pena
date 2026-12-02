@@ -22,6 +22,7 @@ import { carregarLista, comparar, normNome } from './lib/monitorados.mjs';
 import { extrairOABs } from './lib/textos.mjs';
 import { respostaValida, lerItem, sentencaJusta } from './lib/ia.mjs';
 import { registrarNoHistorico } from './lib/historico.mjs';
+import { abrirExecucao } from './lib/log.mjs';
 
 const a = argumentos();
 if (!a.lote || !a.monitorados) { console.log('uso: node scripts/gerar_planilha.mjs --lote <pasta> --monitorados <xlsx da Vivo> [--sem-historico] [--pasta-saida <pasta>]'); process.exit(1); }
@@ -33,8 +34,13 @@ const base = ctl.base || path.dirname(lote);
 const rec = ctl.origem?.recurso;
 const ORDEM = ['Vivo', 'Vivo ES'];
 
+// registro de diagnóstico (lib/log.mjs): o que entrou em cada planilha e cópia de cada versão gerada. Testes com
+// --sem-historico não entram no registro.
+const log = a['sem-historico'] ? null : abrirExecucao({ base, lote, etapa: 'planilha' });
+
 const doLote = ctl.linhas.filter((l) => l.situacao !== 'descartada');
 if (!doLote.length && !(ctl.semLinha || []).length) {
+  log?.resumo({ planilhas: [], motivo: 'nenhuma PA nova no lote' });
   console.log(`Lote ${nomeLote}: nenhuma PA nova${rec?.jaEnviadas ? ` (${rec.jaEnviadas} PA(s) já enviada(s) em dias anteriores continuam em Análise de Recurso)` : ''}. Nenhuma planilha gerada.`);
   process.exit(0);
 }
@@ -150,11 +156,13 @@ async function montar(celula) {
     if (precisaConferir) cont.conferir++;
     set(A['Situação da linha'], precisaConferir ? 'Concluída · conferir' : 'Concluída');
     set(A['Observações'], obs.join('; '));
+    log?.pa({ paId: l.paId || '', processo: l.processo, celula, linha: l.n, decisao: 'na planilha', motivo: `planilha ${celula}${precisaConferir ? ', para conferir' : ''}`, obs });
     if (l.paId) paraHistorico.push({ paId: String(l.paId), lote: nomeLote, data: hojeBR(), processo: l.processo, celula: l.celula || '' });
   });
 
   // linhas que não entraram na planilha: voltam na próxima execução
   for (const l of fora) {
+    log?.pa({ paId: l.paId || '', processo: l.processo, celula, linha: l.n, decisao: 'fora da planilha', motivo: l.situacao === 'falha' ? `falha na coleta: ${l.motivo}` : l.situacao === 'coletada' ? 'a decisão não foi lida pela IA' : l.situacao === 'conferir' ? 'nenhuma PA escolhida' : 'linha não coletada' });
     if (l.situacao === 'falha') ocorrencias.push([l.n, l.processo, `falha na coleta: ${l.motivo}`, VOLTA]);
     else if (l.situacao === 'conferir') ocorrencias.push([l.n, l.processo, (l.obs || []).join('; '), 'fora da planilha; nenhuma PA foi escolhida (conferir no eLaw)']);
     else if (l.situacao === 'coletada') ocorrencias.push([l.n, l.processo, 'a decisão não foi lida pela IA', VOLTA]);
@@ -208,6 +216,9 @@ if (!a['sem-historico'] && paraHistorico.length) {
   const total = registrarNoHistorico(base, paraHistorico);
   console.log(`Controle de carga: ${paraHistorico.length} PA(s) registradas como enviadas (${total} no total). Elas não aparecem de novo nos próximos dias.`);
 }
+// registro: cópia de cada planilha gerada (a pasta Planilhas guarda só a última versão)
+for (const x of resultados) log?.copiar(x.saida);
+log?.resumo({ planilhas: resultados.map((x) => ({ celula: x.celula, linhas: x.naPlanilha, arquivo: x.saida })), controleDeCarga: paraHistorico.map((p) => p.paId) });
 for (const x of resultados) {
   console.log(x.frase);
   console.log(`  Má-fé Sim: ${x.cont.maFe} (indícios só no detalhe: ${x.cont.maFeIndicios}) · Ofício Sim: ${x.cont.oficio} · Sentença Justa/Injusta/branco: ${x.cont.justa}/${x.cont.injusta}/${x.cont.justaBranco} · Monitorado Sim: ${x.cont.monitorado}`);

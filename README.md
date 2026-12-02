@@ -41,6 +41,8 @@ Ele também confere a lista de monitorados da Vivo e o acesso ao eLaw. O Claude 
 | `scripts/coletar.mjs` | Processo, PA, Interpor Recurso, documentos, texto da decisão e advogado, linha a linha; retoma de onde parou |
 | `scripts/ia_lotes.mjs` | Separa as linhas para os subagentes de IA |
 | `scripts/gerar_planilha.mjs` | Monta uma planilha por célula, com colunas de apoio e aba Resumo, e registra as PAs entregues no controle de carga (`_historico.json`) |
+| `scripts/diagnostico.mjs` | Linha do tempo de uma PA (`--pa`, `--processo`) ou retrato de um dia (`--dia`): o que o eLaw mostrou e o que o robô decidiu em cada etapa |
+| `scripts/lib/log.mjs` | Registro de diagnóstico: cópia de cada arquivo baixado em `<lote>/_log/` e uma linha por PA em `<base>/_log/pas.jsonl`, nunca apagados |
 
 ## O que nunca vai para o repositório
 

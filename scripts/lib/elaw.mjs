@@ -385,7 +385,8 @@ export async function lerPA(page, idPa) {
       }
     }
     const link = [...document.querySelectorAll('a')].map((a) => a.getAttribute('href') || '').find((h) => /\/processo\/details\/\d+/.test(h));
-    return { campos, documentos, historico, processoId: link ? /\/processo\/details\/(\d+)/.exec(link)[1] : null };
+    // html: a página inteira, para o registro de diagnóstico (lib/log.mjs) guardar como estava no momento da coleta
+    return { campos, documentos, historico, processoId: link ? /\/processo\/details\/(\d+)/.exec(link)[1] : null, html: document.documentElement.outerHTML };
   });
 }
 

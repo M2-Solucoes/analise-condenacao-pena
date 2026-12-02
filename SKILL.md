@@ -29,6 +29,7 @@ O escopo é `~/Projetos Claude/m2-digital-brand/proposal-template/pena-robo-anal
 - **Controle de carga: uma PA aparece uma vez só.** Toda PA que sai numa planilha é registrada em `…/_historico.json` com a data. Se ela continuar em Análise de Recurso nos dias seguintes, não aparece de novo. Só entra na planilha (e no controle) a linha analisada de ponta a ponta, coletada no eLaw e lida pela IA. Linha com falha, não coletada ou sem leitura da IA fica fora, vai para as ocorrências do Resumo e volta na próxima execução. Rodar de novo o mesmo lote no mesmo dia mantém as PAs dele. Nunca apague nem edite o `_historico.json` à mão.
 - **Dados fora do vault.** Lotes, PDFs e planilhas ficam em `~/Projetos Claude/Análise de Condenações/<AAAA-MM-DD>/` (ou na pasta que o escritório indicar), nunca no Segundo Cérebro nem no repositório da skill.
 - **Produção sem limite de linhas.** Desde a primeira execução, o robô roda a base toda, isto é, todas as PAs em Análise de Recurso que nunca saíram numa planilha (validação de 26/11/2026). O `coletar.mjs --limite N` fica só para testes.
+- **Registro de diagnóstico, nunca apagado.** Cada execução guarda em `<lote>/_log/<data e hora> <etapa>/` uma cópia de tudo o que baixou ou gerou: os dois relatórios como vieram do eLaw, a página de cada PA no momento da coleta e cada versão das planilhas. Em `<base>/_log/pas.jsonl` fica uma linha por PA em cada etapa: o que o eLaw mostrou (status, resultado, cadastro, última atualização, quando a PA entrou em Análise de Recurso) e por que ela entrou ou ficou fora. Não apague nem edite esses arquivos. Testes com `--sem-historico` não entram no registro.
 - **Histórico de testes não entra na produção.** Se a pasta dos lotes tiver um `_historico.json` de testes, renomeie-o para `_historico-testes-<data>.json` antes da primeira execução em produção. Sem isso, as PAs dos testes ficariam de fora.
 
 ## Pré-requisitos
@@ -149,6 +150,25 @@ Cada uma tem só as PAs analisadas da célula e uma aba Resumo própria. O Resum
   - "Sim" de cada coluna;
   - ocorrências e o tratamento de cada uma.
 - Entregue os arquivos `.xlsx`, um por célula (nunca Artifact).
+
+## Diagnóstico: por que uma PA entrou num dia e não em outro
+
+Quando alguém perguntar por que uma PA não apareceu no dia esperado (ou apareceu depois), rode:
+
+```bash
+node scripts/diagnostico.mjs --pa <id da PA>          # ou --processo <número>
+node scripts/diagnostico.mjs --dia <AAAA-MM-DD>        # retrato de um dia: cada PA do relatório e o que aconteceu com ela
+```
+
+Só lê arquivos, sem abrir o eLaw. Mostra, dia a dia, se a PA estava no relatório de Análise de Recurso, com status, resultado e datas, e o que o robô decidiu em cada etapa. Também mostra quando a PA saiu numa planilha. Nos lotes anteriores ao registro (antes de 02/12/2026), a linha do tempo é reconstruída a partir do relatório guardado em `Planilhas/` e do `controle.json`.
+
+Causas que já aparecem assim:
+- **"resultado da PA não preenchido":** a PA entrou em Análise de Recurso antes de o escritório preencher o Resultado. O robô só pega sentença e por isso a deixou de fora; ela entra no dia em que o resultado for preenchido. Em 11/11 havia 1 caso e em 27/11, 2.
+- **"sem linha no Análise de Condenações":** a PA estava na etapa, mas o outro relatório ainda não trazia a linha dela. Ela volta na execução seguinte.
+- **"não estava no relatório":** a PA entrou na etapa depois do horário da execução. Compare a última atualização com o horário do exportar.
+- **"falha" ou "decisão não lida pela IA":** a linha ficou fora da planilha e entrou no dia seguinte.
+
+Explique a causa em linguagem simples, com o dia e o horário de cada passo.
 
 ## Execução diária e agendamento
 
