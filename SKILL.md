@@ -143,6 +143,11 @@ Cada uma tem só as PAs analisadas da célula e uma aba Resumo própria. O Resum
 - **Advogado monitorado:**
   - O robô junta os advogados de quatro fontes: a coluna "ADV. DA PARTE AUTORA" do próprio relatório (desde 09/12/2026), o campo Advogado Adverso do processo, o cabeçalho da decisão e a leitura da IA.
   - Compara primeiro a OAB e depois o nome completo. Nome de uma palavra só não é comparado.
+  - **Advogado não encontrado nunca fica em branco** (pedido de 09/12/2026):
+    - Quando nenhuma das quatro fontes traz advogado, a linha sai com "ALERTA: advogado não encontrado" em monitorado e "ALERTA: não encontrado no eLaw nem na decisão" em Adv. da parte autora, as duas células destacadas.
+    - "Advogado · fonte" diz o que cada fonte trouxe. A linha vai para conferir, e o Resumo lista o caso nas ocorrências.
+    - O normal é faltar o cadastro do Advogado Adverso no processo do eLaw.
+    - Nome de uma palavra só, sem OAB, sai "ALERTA: nome incompleto para comparar".
   - **Todo advogado da lista conta como monitorado**, ATIVO ou INATIVO: a situação da planilha é ignorada (decisão de 09/12/2026). Antes, só ATIVO contava.
   - "ATERMAÇÃO" no campo Advogado Adverso do eLaw quer dizer parte sem advogado (Juizado). Sem advogado nas outras fontes, a linha fica "Não" e "Sem advogado (atermação)" (definido em 27/11/2026). Se a decisão citar advogado, ele é comparado normalmente e a linha ganha uma observação.
 

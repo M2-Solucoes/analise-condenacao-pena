@@ -85,7 +85,9 @@ const fmtSug = (v) => (/^true$/i.test(v) ? 'Sim' : /^false$/i.test(v) ? 'Não' :
 const brData = (iso) => (/^\d{4}-\d{2}-\d{2}/.test(String(iso || '')) ? String(iso).slice(0, 10).split('-').reverse().join('/') : String(iso || ''));
 // valor do campo de advogado que indica parte sem advogado (já normalizado por normNome: sem acento, maiúsculo)
 const SEM_ADVOGADO = /^(ATERMACAO|ATERMADO|SEM ADVOGADO|PARTE SEM ADVOGADO|JUS POSTULANDI)$/;
-const VOLTA ='fora da planilha e do controle de carga; entra de novo na próxima execução';
+const VOLTA = 'fora da planilha e do controle de carga; entra de novo na próxima execução';
+// destaca células com ALERTA (fundo âmbar, texto em negrito) para a equipe ver na hora
+const alerta = (row, cols) => { for (const c of cols) { const cel = row.getCell(c); cel.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFE699' } }; cel.font = { ...(cel.font || {}), bold: true }; } };
 
 async function montar(celula) {
   const linhas = doLote.filter((l) => celulaDe(l) === celula);
@@ -158,15 +160,36 @@ async function montar(celula) {
       set(C.advAutora, 'Sem advogado (atermação)');
       set(A['Advogado · fonte'], `${semAdvogado}: atermação; a decisão não cita advogado da parte autora`);
       cont.semAdvogado++;
+    } else if (!advs.length) {
+      // ALERTA (pedido do Pablo em 09/12/2026): advogado não achado em nenhuma fonte. A linha não fica em branco: as
+      // duas colunas dizem o que aconteceu, ficam destacadas e a linha vai para conferir e para as ocorrências.
+      const fontesVistas = [
+        `relatório do eLaw (ADV. DA PARTE AUTORA): ${advDoRelatorio(l).length ? 'preenchido' : 'vazio'}`,
+        `processo no eLaw (Advogado Adverso): ${l.advogados?.elaw ? 'preenchido' : 'vazio'}`,
+        `decisão: ${(l.advogados?.cabecalho || []).length ? 'com quadro de advogados' : 'sem quadro de advogados'}`,
+        `leitura da IA: ${(ia.advogados_parte_autora || []).length ? 'achou advogado' : 'nenhum advogado citado'}`,
+      ];
+      set(C.monitorado, 'ALERTA: advogado não encontrado');
+      set(C.advAutora, 'ALERTA: não encontrado no eLaw nem na decisão');
+      alerta(row, [C.monitorado, C.advAutora]);
+      set(A['Advogado · fonte'], `nenhuma fonte trouxe advogado · ${fontesVistas.join(' · ')}`);
+      obs.push('ALERTA: advogado da parte autora não encontrado no eLaw nem na decisão; cadastre o Advogado Adverso no processo do eLaw e confira o monitorado — conferir');
+      ocorrencias.push([l.n, l.processo, 'advogado da parte autora não encontrado (eLaw e decisão sem advogado)', 'linha com ALERTA; cadastrar o advogado no eLaw e conferir o monitorado']);
+      cont.advNaoIdentificado++;
     } else {
       const comp = comparar(advs, lista);
-      set(C.monitorado, comp.resultado);
       set(C.advAutora, advs.map(fmtAdv).join('; '));
       set(A['Advogado · fonte'], [fontes.join(' + '), comp.via && `comparado por ${comp.via}`, comp.detalhe && `lista: ${comp.detalhe}`].filter(Boolean).join(' · '));
-      if (comp.obs) obs.push(comp.obs);
+      if (comp.resultado) set(C.monitorado, comp.resultado);
+      else {
+        // nome sem OAB e de uma palavra só: não dá para comparar com segurança → alerta, não branco
+        set(C.monitorado, 'ALERTA: nome incompleto para comparar');
+        alerta(row, [C.monitorado]);
+        ocorrencias.push([l.n, l.processo, `nome do advogado incompleto, sem OAB (${advs.map((x) => x.nome).join('; ')})`, 'linha com ALERTA; conferir o monitorado']);
+      }
+      if (comp.obs) obs.push(comp.resultado ? comp.obs : `ALERTA: ${comp.obs} — conferir`);
       if (semAdvogado) obs.push('o eLaw indica atermação, mas a decisão cita advogado da parte autora');
       if (comp.resultado === 'Sim') cont.monitorado++;
-      if (!advs.length) cont.advNaoIdentificado++;
     }
     const pastaDocs = l.documentos?.length ? path.dirname(path.join(lote, l.documentos[0].arquivo)) : '';
     set(A['Pasta do processo'], pastaDocs ? `${pastaDocs} (${l.documentos.length} documento(s))` : 'nenhum documento na PA');
@@ -207,7 +230,7 @@ async function montar(celula) {
     ['Documentos baixados', cont.documentos], ['Analisadas só pelo dispositivo (sem inteiro teor no eLaw)', cont.soDispositivo],
     ['Litigância de má-fé = Sim (condenação expressa)', cont.maFe], ['Má-fé: só indícios ou menções (no detalhe)', cont.maFeIndicios], ['Expedição de ofício = Sim', cont.oficio],
     ['Sentença justa = Justa', cont.justa], ['Sentença justa = Injusta', cont.injusta], ['Sentença justa em branco (conferir)', cont.justaBranco],
-    ['Advogado monitorado = Sim', cont.monitorado], ['Parte autora sem advogado (atermação)', cont.semAdvogado], ['Advogado da parte autora não identificado', cont.advNaoIdentificado],
+    ['Advogado monitorado = Sim', cont.monitorado], ['Parte autora sem advogado (atermação)', cont.semAdvogado], ['Advogado não encontrado (linha com ALERTA)', cont.advNaoIdentificado],
     ['Linhas para conferir', cont.conferir], [],
     ['Ocorrências', ''], ['Linha', 'Processo', 'O que aconteceu', 'O que o robô fez'],
     ...(ocorrencias.length ? ocorrencias : [['—', '', 'nenhuma', '']]), [],
