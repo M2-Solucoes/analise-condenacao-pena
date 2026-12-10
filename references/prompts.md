@@ -5,7 +5,7 @@ Cada subagente recebe uma lista de linhas. Para cada linha `<n>`:
 1. Leia `<lote>/textos/<n>.txt` inteiro. As páginas vêm marcadas com `=== PÁGINA k ===`.
    - Se o arquivo disser `PDF SEM TEXTO`, leia o PDF indicado com a ferramenta Read. Para mais de 10 páginas, leia em partes, com `pages`.
    - Se a fonte for `só o dispositivo`, responda com base no que houver e comece as justificativas com `DÚVIDA:`, porque a decisão inteira não foi lida.
-2. Aplique o **Prompt 1** e o **Prompt 2** abaixo. Os dois são independentes.
+2. Aplique o **Prompt 1**, o **Prompt 2** e o **Prompt 3** abaixo. Os três são independentes. O Prompt 3 lê só a seção `=== OBSERVAÇÃO DO ADVOGADO NA PA ===`, no fim do texto.
 3. Liste os **advogados da parte autora**, como aparecem no documento. Use o quadro "Partes / Advogados" do cabeçalho ou as menções a "advogado(a) da parte autora". Traga a OAB quando houver. Nunca liste advogados da Telefônica/Vivo.
 4. Grave `<lote>/ia/<n>.json` no formato do fim deste arquivo. Não grave nenhum outro arquivo.
 
@@ -49,6 +49,16 @@ Se a decisão tiver uma comunicação de custas e também uma ordem de ofício d
 
 **Regras:** use apenas o que está escrito no documento. Copie o trecho exatamente como está, sem resumir. Na dúvida entre SIM e NÃO, responda SIM e comece a justificativa com "DÚVIDA:". A comunicação de custas à Procuradoria não é dúvida: é NÃO.
 
+## Prompt 3 — Conclusão do advogado sobre o recurso (09/12/2026)
+
+Leia **só** a seção `=== OBSERVAÇÃO DO ADVOGADO NA PA (conclusão sobre o recurso) ===`, no fim do texto. É o que o advogado do escritório escreveu na PA ao analisar a sentença. Diga o que ele **recomenda**:
+
+- **DISPENSA**: não recorrer. Exemplos: "entendemos pela dispensa recursal", "não se recomenda a interposição de recurso", "solicitação de dispensa", "deixar de recorrer".
+- **RECORRER**: interpor recurso. Exemplos: "entendemos pela interposição recursal", "recomendamos a interposição de recurso", "recorrer para decotar o dano moral".
+- **INDEFINIDO**: a seção está vazia, diz "(vazia)", só resume o caso sem concluir, ou é ambígua.
+
+**Regras:** decida pela conclusão do advogado, não pelo resultado da sentença nem pela sua opinião. Cuidado com a negação: "não se recomenda a interposição de recurso" é DISPENSA. Copie em `trecho` a frase da conclusão exatamente como está.
+
 ---
 
 ## Formato de `ia/<n>.json`
@@ -79,7 +89,12 @@ Se a decisão tiver uma comunicação de custas e também uma ordem de ofício d
   },
   "advogados_parte_autora": [
     { "nome": "NOME COMO APARECE NO DOCUMENTO", "oab": "OAB/MG 123.456 ou vazio" }
-  ]
+  ],
+  "recomendacao_advogado": {
+    "resposta": "DISPENSA | RECORRER | INDEFINIDO",
+    "trecho": "cópia literal da conclusão, até 300 caracteres, ou não se aplica",
+    "justificativa": "uma frase"
+  }
 }
 ```
 
@@ -88,3 +103,4 @@ Se a decisão tiver uma comunicação de custas e também uma ordem de ofício d
 - `oficio.desconsiderados`: comunicações que o escritório decidiu não contar como ofício (hoje, só custas em aberto à Procuradoria, dívida ativa ou Cadin). Use `[]` quando não houver.
 - `pagina`: o número que vem depois de `=== PÁGINA` no texto.
 - `advogados_parte_autora`: use `[]` quando o documento não disser quem é o advogado.
+- `recomendacao_advogado.resposta`: exatamente `DISPENSA`, `RECORRER` ou `INDEFINIDO`.

@@ -136,7 +136,7 @@ else if (!motivo) {
   try {
     const { carregarLista } = await import('./lib/monitorados.mjs');
     const lista = await carregarLista(arqLista);
-    ok(`Lista de monitorados da Vivo (${lista.length} advogados, ${lista.filter((x) => x.ativo).length} ativos)`);
+    ok(`Lista de monitorados da Vivo (${lista.length} advogados; todos contam como monitorados, ativos ou inativos)`);
   } catch (e) { falta(`Lista de monitorados ilegível (${arqLista})`, e.message); }
 } else aviso('Lista de monitorados encontrada, mas não lida (faltam os pacotes do robô)');
 

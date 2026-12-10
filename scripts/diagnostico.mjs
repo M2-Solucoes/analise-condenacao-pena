@@ -2,6 +2,7 @@
 // lotes, ou o retrato de um dia inteiro. Só lê arquivos: não abre o eLaw.
 //   node scripts/diagnostico.mjs --pa 123456                          (exemplo)
 //   node scripts/diagnostico.mjs --processo 0000000-00.0000.0.00.0000 (exemplo)
+//   node scripts/diagnostico.mjs --pasta 0000/2026--00                (exemplo: o sequencial que a equipe usa)
 //   node scripts/diagnostico.mjs --dia 2026-11-27
 //   opção: --base <pasta dos lotes> (padrão ~/Projetos Claude/Análise de Condenações)
 //
@@ -19,8 +20,8 @@ import { lerEventos } from './lib/log.mjs';
 import { lerHistorico } from './lib/historico.mjs';
 
 const a = argumentos();
-if (!a.pa && !a.processo && !a.dia) {
-  console.log('uso: node scripts/diagnostico.mjs --pa <id da PA> | --processo <número> | --dia <AAAA-MM-DD> [--base <pasta>]');
+if (!a.pa && !a.processo && !a.pasta && !a.dia) {
+  console.log('uso: node scripts/diagnostico.mjs --pa <id da PA> | --processo <número> | --pasta <sequencial> | --dia <AAAA-MM-DD> [--base <pasta>]');
   process.exit(1);
 }
 const base = path.resolve(a.base || path.join(os.homedir(), 'Projetos Claude', 'Análise de Condenações'));
@@ -34,7 +35,11 @@ const eventos = lerEventos(base);
 const hist = lerHistorico(base);
 const alvoPa = a.pa ? String(a.pa) : null;
 const alvoProc = a.processo ? soDigitos(a.processo) : null;
-const casa = (x) => (alvoPa && String(x.paId ?? '') === alvoPa) || (alvoProc && soDigitos(x.processo) === alvoProc);
+// pasta (sequencial, "NPC" no eLaw): compara sem espaços nem tabulações, que às vezes vêm coladas no valor
+const normPasta = (s) => String(s ?? '').replace(/\s+/g, '').toUpperCase();
+const alvoPasta = a.pasta ? normPasta(a.pasta) : null;
+const casa = (x) => (alvoPa && String(x.paId ?? '') === alvoPa) || (alvoProc && soDigitos(x.processo) === alvoProc)
+  || (alvoPasta && [x.pasta, x.pastas, x.npc].some((p) => p && normPasta(p) === alvoPasta));
 
 // relatório "PAs em Análise de Recurso" guardado no lote (fonte dos lotes sem registro)
 const valor = (c) => (c && typeof c === 'object' && !(c instanceof Date) ? (c.text ?? c.result ?? (c.richText ? c.richText.map((r) => r.text).join('') : '')) : c);
@@ -50,10 +55,12 @@ async function lerRecurso(dirLote) {
     if (!cab) { const nv = v.map(norm); if (nv.includes('ID DA PA')) cab = nv; return; }
     const g = (n) => v[cab.indexOf(n)];
     const paId = String(g('ID DA PA') ?? '').trim();
-    if (paId) linhas.push({ paId, processo: String(g('NUMERO DO PROCESSO') ?? '').trim(), celula: String(g('CELULA') ?? '').trim(), status: String(g('STATUS PA') ?? '').trim(), resultado: String(g('RESULTADO DA PA') ?? '').trim(), cadastro: dataHora(g('DATA DE CADASTRO')), atualizacao: dataHora(g('DATA DE ATUALIZACAO')) });
+    if (paId) linhas.push({ paId, processo: String(g('NUMERO DO PROCESSO') ?? '').trim(), npc: String(g('NPC') ?? '').trim(), celula: String(g('CELULA') ?? '').trim(), status: String(g('STATUS PA') ?? '').trim(), resultado: String(g('RESULTADO DA PA') ?? '').trim(), cadastro: dataHora(g('DATA DE CADASTRO')), atualizacao: dataHora(g('DATA DE ATUALIZACAO')) });
   });
   return linhas;
 }
+// IDs de PA achados pela pasta ou pelo processo, para achar a PA também no controle de carga (que não guarda a pasta)
+const idsVistos = new Set();
 const lerControle = (dirLote) => JSON.parse(fs.readFileSync(path.join(dirLote, 'controle.json'), 'utf8'));
 const temRegistro = (dirLote) => fs.existsSync(path.join(dirLote, '_log')) && fs.readdirSync(path.join(dirLote, '_log')).some((d) => d.endsWith(' exportar'));
 const horaExportar = (dirLote) => (fs.existsSync(path.join(dirLote, '_log')) ? fs.readdirSync(path.join(dirLote, '_log')).filter((d) => d.endsWith(' exportar')).map((d) => d.slice(11, 16).replace('-', ':')) : []);
@@ -79,11 +86,13 @@ async function reconstruir(nome) {
   const rec = await lerRecurso(dir);
   const out = [];
   const naEtapa = rec ? rec.filter(casa) : [];
+  for (const r of naEtapa) idsVistos.add(String(r.paId));
   if (rec && !naEtapa.length) out.push('não estava no relatório de Análise de Recurso desse dia');
   for (const r of naEtapa) out.push(`no relatório de Análise de Recurso: status ${r.status || '?'} · resultado ${r.resultado || '(vazio)'} · cadastro ${br(r.cadastro)} · última atualização ${br(r.atualizacao)}`);
   const ant = (ctl.origem?.recurso?.anteriores || []).find(casa);
   if (ant) out.push(`fora: já tinha saído na planilha de ${ant.enviadaEm} (controle de carga)`);
   if ((ctl.semLinha || []).some(casa)) out.push(`fora: sem linha no Análise de Condenações (preenchimento de ${ctl.periodo?.de} a ${ctl.periodo?.ate}); volta na próxima execução`);
+  for (const l of ctl.linhas.filter(casa)) if (l.paId) idsVistos.add(String(l.paId));
   for (const l of ctl.linhas.filter(casa)) out.push(`linha ${l.n}: ${l.situacao}${l.motivo ? ` — ${l.motivo}` : ''}${l.dataPublicacao ? ` · publicação na linha ${br(l.dataPublicacao)}` : ''}${l.pa?.dataPublicacao ? ` · publicação na PA ${br(l.pa.dataPublicacao)}` : ''}`);
   if (naEtapa.length && !ant && !(ctl.semLinha || []).some(casa) && !ctl.linhas.some(casa)) {
     const r = naEtapa[0];
@@ -124,24 +133,24 @@ if (a.dia) {
 }
 
 // ---- linha do tempo de uma PA ou processo
-console.log(`Linha do tempo de ${alvoPa ? `PA ${alvoPa}` : `processo ${a.processo}`} (${lotes.length} lote(s) em ${base})`);
+console.log(`Linha do tempo de ${alvoPa ? `PA ${alvoPa}` : alvoProc ? `processo ${a.processo}` : `pasta ${a.pasta}`} (${lotes.length} lote(s) em ${base})`);
 let achou = false;
 for (const nome of lotes) {
   const dir = path.join(base, nome);
   const evs = eventos.filter((e) => e.lote === nome && casa(e));
   if (temRegistro(dir)) {
     console.log(`\n${br(nome).slice(0, 5)} · lote ${nome} (registro; exportar às ${horaExportar(dir).join(', ')})`);
-    if (evs.length) { achou = true; for (const e of evs) console.log(`  ${textoEvento(e)}`); } else console.log('  não estava no relatório de Análise de Recurso dessa execução');
+    if (evs.length) { achou = true; for (const e of evs) { if (e.paId) idsVistos.add(String(e.paId)); console.log(`  ${textoEvento(e)}`); } } else console.log('  não estava no relatório de Análise de Recurso dessa execução');
   } else {
     const linhas = await reconstruir(nome);
     if (linhas.some((t) => !t.startsWith('não estava'))) achou = true;
     console.log(`\n${br(nome).slice(0, 5)} · lote ${nome} (sem registro do exportar: reconstruído do relatório e do controle)`);
     for (const t of linhas) console.log(`  ${t}`);
     // etapas que rodaram depois de o registro existir (ex.: a planilha regerada) aparecem mesmo assim
-    for (const e of evs) { achou = true; console.log(`  ${textoEvento(e)}`); }
+    for (const e of evs) { achou = true; if (e.paId) idsVistos.add(String(e.paId)); console.log(`  ${textoEvento(e)}`); }
   }
 }
-const naCarga = Object.values(hist.pas || {}).filter((p) => casa(p));
+const naCarga = Object.values(hist.pas || {}).filter((p) => casa(p) || idsVistos.has(String(p.paId)));
 console.log('');
 if (naCarga.length) for (const p of naCarga) console.log(`Controle de carga: a PA ${p.paId} saiu na planilha de ${p.data} (lote ${p.lote}, ${p.celula || 'célula não registrada'}).`);
 else console.log('Controle de carga: nunca saiu numa planilha.');

@@ -60,7 +60,7 @@ try {
         if (l.dataPublicacao && datas.length && !datas.includes(l.dataPublicacao)) {
           // o processo tem outra sentença no Análise de Condenações: esta linha não é a da PA em análise
           l.situacao = 'descartada'; l.motivo = `linha de outra sentença do mesmo processo (publicação ${l.dataPublicacao}; a PA ${l.paId} é de ${datas[0]})`;
-          log.pa({ paId: l.paId, processo: l.processo, celula: l.celula, linha: l.n, decisao: 'descartada', motivo: l.motivo, statusPA: c0.Status || '', datasDaPA: datas, entrouNaEtapa: entradaNaEtapa(detalhe.historico) });
+          log.pa({ paId: l.paId, processo: l.processo, pasta: l.pastas, celula: l.celula, linha: l.n, decisao: 'descartada', motivo: l.motivo, statusPA: c0.Status || '', datasDaPA: datas, entrouNaEtapa: entradaNaEtapa(detalhe.historico) });
           console.log(`${rot}: descartada — ${l.motivo}`);
           gravarControle(lote, ctl);
           continue;
@@ -99,6 +99,13 @@ try {
         sugestaoDispensa: l.sugestaoDispensa || ultimoValorNoHistorico(detalhe.historico, /Sugest[aã]o Dispensa Recursal/i),
         tipoAnalise: c['Tipo de análise *'] || c['Tipo de análise'] || '',
         dataPublicacao: dataISO(c['Data da Publicação']) || l.dataPublicacao, descricao: c['Descrição da Sentença'] || c['Descrição da Decisão'] || '',
+        // Parecer: resumo do caso que o eLaw grava na PA (usuário "Administrador"). Vai para a coluna PARECER.
+        parecer: c.Parecer || '',
+        // Observação ("Observacao Interpor Recurso Ag Analise" no histórico): a conclusão do advogado sobre recorrer ou
+        // dispensar, que a equipe chama de "Resumo Opinativo". Vai para a coluna OPINATIVO DA EMPRESA e é lida pela IA
+        // (Prompt 3) para a sentença justa. Em 09/12/2026, 2 PAs tinham a marca de sugestão "Não" e a Observação
+        // recomendando a dispensa.
+        observacao: c['Observação'] || '',
       };
       // 3. documentos da PA (os dois quadros)
       const pastaProc = path.join(P.processos, nomeSeguro(l.processo || proc.numero || l.pastas));
@@ -148,6 +155,8 @@ try {
         l.obs.push('analisada só pelo dispositivo: o eLaw não tem a decisão de inteiro teor');
         fs.writeFileSync(path.join(P.textos, `${l.n}.txt`), `${cab}\nFONTE: só o dispositivo (o eLaw não tem o inteiro teor)\n\n=== DISPOSITIVO (relatório) ===\n${l.dispositivo}\n\n=== DESCRIÇÃO NA PA ===\n${l.pa.descricao}\n`);
       }
+      // a conclusão do advogado vai no fim do texto, numa seção própria, para o Prompt 3
+      fs.appendFileSync(path.join(P.textos, `${l.n}.txt`), `\n\n=== OBSERVAÇÃO DO ADVOGADO NA PA (conclusão sobre o recurso) ===\n${l.pa.observacao || '(vazia)'}\n`);
       l.texto = path.join('textos', `${l.n}.txt`);
       // 6. advogado da parte autora
       const adv = await lerAdvogadoAdverso(page, proc.id);
@@ -157,7 +166,7 @@ try {
       };
       l.situacao = 'coletada'; l.coletadaEm = new Date().toISOString(); feitas++;
       log.pa({
-        paId: l.paId || pa.id, processo: l.processo, celula: l.celula, linha: l.n, decisao: 'coletada', statusPA: l.pa.status,
+        paId: l.paId || pa.id, processo: l.processo, pasta: l.pastas, celula: l.celula, linha: l.n, decisao: 'coletada', statusPA: l.pa.status,
         entrouNaEtapa: entradaNaEtapa(detalhe.historico), dataPublicacaoPA: l.pa.dataPublicacao, dataPublicacaoLinha: l.dataPublicacao,
         sugestaoDispensa: l.pa.sugestaoDispensa || '', interporRecurso: l.pa.interporRecurso, documentos: l.documentos.map((d) => `${d.tipo} (${d.id})`), fonteDecisao: l.fonteDecisao,
         advogadoElaw: l.advogados.elaw?.nome || '', obs: l.obs,
@@ -166,7 +175,7 @@ try {
     } catch (e) {
       if (e.code === 'SESSAO') { gravarControle(lote, ctl); throw e; }
       l.situacao = 'falha'; l.tentativas = (l.tentativas || 0) + 1; l.motivo = e.message; falhas++;
-      log.pa({ paId: l.paId || '', processo: l.processo, celula: l.celula, linha: l.n, decisao: 'falha', motivo: e.message, tentativa: l.tentativas });
+      log.pa({ paId: l.paId || '', processo: l.processo, pasta: l.pastas, celula: l.celula, linha: l.n, decisao: 'falha', motivo: e.message, tentativa: l.tentativas });
       console.log(`${rot}: FALHA (tentativa ${l.tentativas}) — ${e.message}`);
     }
     gravarControle(lote, ctl);

@@ -58,7 +58,29 @@ export function lerItem(item, tipo) {
 //   sugestão Não/False e recurso ≠ Sim → Injusta (o escritório sugere recorrer)
 //   sugestão Sim e recurso Sim         → em branco, conferir (campos em conflito)
 //   sem sugestão e sem recurso         → em branco, conferir
-export function sentencaJusta(sugestao, recurso) {
+//
+// Desde 09/12/2026 a conclusão escrita pelo advogado na Observação da PA (lida pela IA, Prompt 3) vem primeiro: é o
+// que a equipe usa na planilha de controle. Nesse dia, em 2 de 4 PAs de MG a marca de sugestão estava "Não" e a
+// Observação recomendava a dispensa. Quando a marca aponta o contrário da Observação, vale a Observação e a linha vai
+// para conferir. Sem conclusão na Observação (vazia ou ambígua), vale a regra da marca, acima.
+export function sentencaJusta(sugestao, recurso, recomendacao = '') {
+  const pelaMarca = sentencaPelaMarca(sugestao, recurso);
+  const rec = String(recomendacao ?? '').trim().toUpperCase();
+  if (rec !== 'DISPENSA' && rec !== 'RECORRER') return pelaMarca;
+  const valor = rec === 'DISPENSA' ? 'Justa' : 'Injusta';
+  const motivo = rec === 'DISPENSA' ? 'a Observação do advogado na PA recomenda a dispensa recursal' : 'a Observação do advogado na PA recomenda a interposição de recurso';
+  if (pelaMarca.valor && pelaMarca.valor !== valor) return { valor, motivo: `${motivo}; a marca do eLaw aponta o contrário (${pelaMarca.motivo})`, conferir: true };
+  return { valor, motivo };
+}
+
+// lê a resposta do Prompt 3 → { resposta: 'DISPENSA'|'RECORRER'|'', trecho }
+export function lerRecomendacao(item) {
+  const r = String(item?.resposta ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toUpperCase();
+  const trecho = String(item?.trecho ?? '').trim();
+  return { resposta: r === 'DISPENSA' || r === 'RECORRER' ? r : '', trecho: /^n[aã]o se aplica$/i.test(trecho) ? '' : trecho };
+}
+
+function sentencaPelaMarca(sugestao, recurso) {
   const sim = (v) => /^(sim|true)$/i.test(String(v ?? '').trim());
   const nao = (v) => /^(n[aã]o|false)$/i.test(String(v ?? '').trim());
   const s = sim(sugestao) ? 'S' : nao(sugestao) ? 'N' : '';

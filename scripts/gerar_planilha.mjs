@@ -20,7 +20,7 @@ import ExcelJS from 'exceljs';
 import { argumentos, pastas, lerControle, hojeBR } from './lib/lote.mjs';
 import { carregarLista, comparar, normNome } from './lib/monitorados.mjs';
 import { extrairOABs } from './lib/textos.mjs';
-import { respostaValida, lerItem, sentencaJusta } from './lib/ia.mjs';
+import { respostaValida, lerItem, sentencaJusta, lerRecomendacao } from './lib/ia.mjs';
 import { registrarNoHistorico } from './lib/historico.mjs';
 import { abrirExecucao } from './lib/log.mjs';
 
@@ -53,6 +53,15 @@ const wo = orig.worksheets[0];
 const C = ctl.origem.colunas;
 const linhaCab = ctl.origem.linhaCabecalho;
 const nCols = wo.getRow(linhaCab).cellCount;
+// texto de uma célula do relatório original (rich text, fórmula ou valor simples)
+const textoCel = (c) => { const x = c?.value; if (x == null) return ''; if (typeof x === 'object' && !(x instanceof Date)) return String(x.text ?? x.result ?? (x.richText ? x.richText.map((r) => r.text).join('') : '')); return String(x); };
+// "ADV. DA PARTE AUTORA" que o próprio relatório do eLaw traz (pode ter mais de um nome, separados por / ou ;)
+// colunas do relatório que o robô passou a preencher em 09/12/2026, a pedido do escritório:
+//   PARECER ← campo Parecer da PA · OPINATIVO DA EMPRESA ← Observação da PA (o "Resumo Opinativo" da equipe)
+const colunaDoRelatorio = (nome) => { const cab = wo.getRow(linhaCab).values.slice(1).map((x) => normNome(textoCel({ value: x }))); const i = cab.indexOf(normNome(nome)); return i >= 0 ? i + 1 : 0; };
+const COL_PARECER = colunaDoRelatorio('PARECER');
+const COL_OPINATIVO = colunaDoRelatorio('OPINATIVO DA EMPRESA');
+const advDoRelatorio = (l) => textoCel(wo.getRow(l.linha).getCell(C.advAutora)).split(/[/;\n]/).map((s) => s.replace(/\s+/g, ' ').trim()).filter((s) => s.length > 2);
 
 // leitura da IA de cada linha coletada; só a linha coletada E lida pela IA entra na planilha
 const lerIA = (l) => {
@@ -70,7 +79,7 @@ const celulaDe = (x) => String(x?.celula || '').trim() || JUNTAS;
 const ordem = (c) => (ORDEM.includes(c) ? ORDEM.indexOf(c) : 99);
 const celulas = [...new Set([...doLote, ...(ctl.semLinha || [])].map(celulaDe))].sort((x, y) => ordem(x) - ordem(y) || x.localeCompare(y));
 
-const APOIO = ['Má-fé · detalhe', 'Ofício · detalhe', 'Sugestão dispensa recursal (PA)', 'Interpor recurso (PA)', 'Status e tipo de análise (PA)', 'Sentença justa · motivo', 'Advogado · fonte', 'Pasta do processo', 'Situação da linha', 'Observações'];
+const APOIO = ['Má-fé · detalhe', 'Ofício · detalhe', 'Conclusão do advogado (Observação da PA)', 'Sugestão dispensa recursal (PA)', 'Interpor recurso (PA)', 'Status e tipo de análise (PA)', 'Sentença justa · motivo', 'Advogado · fonte', 'Pasta do processo', 'Situação da linha', 'Observações'];
 const fmtAdv = (x) => `${x.nome}${x.oabs?.length ? ` (${x.oabs.map((o) => `OAB/${o.uf} ${o.numero}`).join(', ')})` : ''}`;
 const fmtSug = (v) => (/^true$/i.test(v) ? 'Sim' : /^false$/i.test(v) ? 'Não' : v || '(sem registro)');
 const brData = (iso) => (/^\d{4}-\d{2}-\d{2}/.test(String(iso || '')) ? String(iso).slice(0, 10).split('-').reverse().join('/') : String(iso || ''));
@@ -123,15 +132,24 @@ async function montar(celula) {
     set(A['Sugestão dispensa recursal (PA)'], fmtSug(sug));
     set(A['Interpor recurso (PA)'], recurso || '(em branco)');
     set(A['Status e tipo de análise (PA)'], [l.pa?.status, l.pa?.tipoAnalise].filter(Boolean).join(' · '));
-    const sj = sentencaJusta(sug, recurso);
+    // conclusão do advogado na Observação da PA (Prompt 3): vem antes da marca de sugestão
+    const rec = lerRecomendacao(ia.recomendacao_advogado);
+    set(A['Conclusão do advogado (Observação da PA)'], rec.resposta ? `${rec.resposta === 'DISPENSA' ? 'Dispensa' : 'Recorrer'}${rec.trecho ? `: "${rec.trecho}"` : ''}` : (l.pa?.observacao ? '(sem conclusão clara)' : '(Observação vazia ou não lida)'));
+    if (COL_PARECER && l.pa?.parecer) set(COL_PARECER, l.pa.parecer);
+    if (COL_OPINATIVO && l.pa?.observacao) set(COL_OPINATIVO, l.pa.observacao);
+    const sj = sentencaJusta(sug, recurso, rec.resposta);
     set(C.justa, sj.valor); set(A['Sentença justa · motivo'], sj.motivo);
     if (sj.valor === 'Justa') cont.justa++; else if (sj.valor === 'Injusta') cont.injusta++; else cont.justaBranco++;
-    if (sj.conferir) obs.push(`sentença justa: ${sj.motivo}`);
-    // advogado da parte autora: eLaw, cabeçalho da decisão e leitura da IA
+    if (sj.conferir) obs.push(`sentença justa: ${sj.motivo} — conferir`);
+    // advogado da parte autora: o "ADV. DA PARTE AUTORA" do próprio relatório Análise de Condenações, o campo
+    // Advogado Adverso do processo, o cabeçalho da decisão e a leitura da IA. O relatório entrou como fonte em
+    // 09/12/2026: em 3 PAs de MG a decisão e o processo não traziam advogado, o relatório trazia, e o monitorado ficava
+    // em branco.
     // "ATERMAÇÃO" (e equivalentes) no eLaw quer dizer que a parte entrou sem advogado (Juizado): não é nome de
     // advogado. Sem nenhum advogado nas outras fontes, a linha fica "Não" e "sem advogado (atermação)" (27/11/2026).
     const fontes = []; const advs = []; let semAdvogado = '';
-    const add = (x, fonte) => { if (!x?.nome) return; if (SEM_ADVOGADO.test(normNome(x.nome))) { semAdvogado ||= fonte; return; } const k = normNome(x.nome); const ja = advs.find((y) => normNome(y.nome) === k); if (ja) { for (const o of x.oabs || []) if (!ja.oabs.some((p) => p.uf === o.uf && p.numero === o.numero)) ja.oabs.push(o); } else advs.push({ nome: x.nome.trim(), oabs: [...(x.oabs || [])] }); if (!fontes.includes(fonte)) fontes.push(fonte); };
+    const add = (x, fonte) => { if (!x?.nome) return; if (SEM_ADVOGADO.test(normNome(x.nome))) { semAdvogado ||= fonte; return; } const k = normNome(x.nome); const ja = advs.find((y) => normNome(y.nome) === k); if (ja) { for (const o of x.oabs || []) if (!ja.oabs.some((p) => p.uf === o.uf && p.numero === o.numero)) ja.oabs.push(o); } else advs.push({ nome: x.nome.replace(/\s+/g, ' ').trim(), oabs: [...(x.oabs || [])] }); if (!fontes.includes(fonte)) fontes.push(fonte); };
+    for (const nome of advDoRelatorio(l)) add({ nome: nome.replace(/\(?\s*OAB.*$/i, '').trim() || nome, oabs: extrairOABs(nome) }, 'relatório Análise de Condenações');
     if (l.advogados?.elaw) add(l.advogados.elaw, 'eLaw (Advogado Adverso)');
     for (const x of l.advogados?.cabecalho || []) add(x, 'cabeçalho da decisão');
     for (const x of ia.advogados_parte_autora || []) add({ nome: x.nome, oabs: extrairOABs(x.oab) }, 'leitura da decisão pela IA');
@@ -156,13 +174,13 @@ async function montar(celula) {
     if (precisaConferir) cont.conferir++;
     set(A['Situação da linha'], precisaConferir ? 'Concluída · conferir' : 'Concluída');
     set(A['Observações'], obs.join('; '));
-    log?.pa({ paId: l.paId || '', processo: l.processo, celula, linha: l.n, decisao: 'na planilha', motivo: `planilha ${celula}${precisaConferir ? ', para conferir' : ''}`, obs });
+    log?.pa({ paId: l.paId || '', processo: l.processo, pasta: l.pastas, celula, linha: l.n, decisao: 'na planilha', motivo: `planilha ${celula}${precisaConferir ? ', para conferir' : ''}`, obs });
     if (l.paId) paraHistorico.push({ paId: String(l.paId), lote: nomeLote, data: hojeBR(), processo: l.processo, celula: l.celula || '' });
   });
 
   // linhas que não entraram na planilha: voltam na próxima execução
   for (const l of fora) {
-    log?.pa({ paId: l.paId || '', processo: l.processo, celula, linha: l.n, decisao: 'fora da planilha', motivo: l.situacao === 'falha' ? `falha na coleta: ${l.motivo}` : l.situacao === 'coletada' ? 'a decisão não foi lida pela IA' : l.situacao === 'conferir' ? 'nenhuma PA escolhida' : 'linha não coletada' });
+    log?.pa({ paId: l.paId || '', processo: l.processo, pasta: l.pastas, celula, linha: l.n, decisao: 'fora da planilha', motivo: l.situacao === 'falha' ? `falha na coleta: ${l.motivo}` : l.situacao === 'coletada' ? 'a decisão não foi lida pela IA' : l.situacao === 'conferir' ? 'nenhuma PA escolhida' : 'linha não coletada' });
     if (l.situacao === 'falha') ocorrencias.push([l.n, l.processo, `falha na coleta: ${l.motivo}`, VOLTA]);
     else if (l.situacao === 'conferir') ocorrencias.push([l.n, l.processo, (l.obs || []).join('; '), 'fora da planilha; nenhuma PA foi escolhida (conferir no eLaw)']);
     else if (l.situacao === 'coletada') ocorrencias.push([l.n, l.processo, 'a decisão não foi lida pela IA', VOLTA]);

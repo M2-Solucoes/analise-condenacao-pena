@@ -10,11 +10,13 @@ O robô entrega, por dia, a planilha "Análise de Condenações" só com as **PA
 Colunas que o relatório traz vazias e o robô preenche:
 - **Condenação em litigância de má-fé**: "Sim" só com condenação expressa. Indícios, advertências e menções vão para o detalhe.
 - **Expedição de ofício.**
-- **Sentença justa/injusta**: "Justa" ou "Injusta", pela sugestão de dispensa do escritório e pelo "Interpor Recurso ?".
+- **Sentença justa/injusta**: "Justa" ou "Injusta", pela conclusão que o advogado escreveu na Observação da PA. A marca de sugestão de dispensa e o "Interpor Recurso ?" ficam como apoio.
 - **Advogado bloqueado/monitorado**: pela lista da Vivo.
 - **Adv. da parte autora.**
+- **Parecer**: o campo Parecer da PA, que é o resumo do caso gravado pelo eLaw.
+- **Opinativo da Empresa**: a Observação da PA, que a equipe chama de "Resumo Opinativo". As duas colunas foram pedidas pelo escritório em 09/12/2026.
 
-Junto vão colunas de apoio (trecho, página, sugestão, recurso, fonte do advogado, situação), uma aba **Resumo** e uma pasta por processo com os documentos da PA.
+Junto vão colunas de apoio (trecho, página, conclusão do advogado, sugestão, recurso, fonte do advogado, situação), uma aba **Resumo** e uma pasta por processo com os documentos da PA.
 
 O escopo é `~/Projetos Claude/m2-digital-brand/proposal-template/pena-robo-analise-condenacao/`. A versão em vigor é a **v1.2**, de 12/11/2026: uma planilha por célula e o controle de carga (página 14 do escopo). O escritório a **validou em 26/11/2026**, com duas definições: a comunicação de custas à Procuradoria (Cadin) não conta como ofício, e a produção roda a base toda, sem o limite de 20 linhas. A v1.0 e a v1.1, ambas de 11/11/2026, ficaram guardadas com o sufixo da versão. A proposta comercial está na mesma pasta. Se o escritório mudar uma regra, ajuste aqui, nos scripts e no escopo.
 
@@ -105,7 +107,7 @@ node scripts/ia_lotes.mjs --lote "<lote>" --tamanho 8
 
 Para cada lote listado, abra um **subagente** (Agent, general-purpose), vários em paralelo (até 4), com este pedido:
 
-> Leia `<pasta da skill>/references/prompts.md` e siga-o à risca. Lote `<lote>`. Linhas: `<n1, n2, …>`. Para cada linha, leia `<lote>/textos/<n>.txt` (ou o PDF indicado, se o texto disser PDF SEM TEXTO), aplique o Prompt 1 e o Prompt 2, liste os advogados da parte autora e grave `<lote>/ia/<n>.json` no formato do arquivo. Não grave nada além desses arquivos e não altere os textos. No fim, responda só com as linhas gravadas e as que tiveram problema, com o motivo.
+> Leia `<pasta da skill>/references/prompts.md` e siga-o à risca. Lote `<lote>`. Linhas: `<n1, n2, …>`. Para cada linha, leia `<lote>/textos/<n>.txt` (ou o PDF indicado, se o texto disser PDF SEM TEXTO), aplique o Prompt 1, o Prompt 2 e o Prompt 3, liste os advogados da parte autora e grave `<lote>/ia/<n>.json` no formato do arquivo. Não grave nada além desses arquivos e não altere os textos. No fim, responda só com as linhas gravadas e as que tiveram problema, com o motivo.
 
 Não leia as decisões na conversa principal. Rode `ia_lotes.mjs` de novo até zerar.
 
@@ -121,8 +123,12 @@ Sai **uma planilha por célula**:
 
 Cada uma tem só as PAs analisadas da célula e uma aba Resumo própria. O Resumo tem os números, as ocorrências (linhas que ficaram fora e voltam na próxima execução) e o **controle de carga**: as PAs que continuam em Análise de Recurso e já saíram antes, com a data. Célula sem PA nova no dia não gera planilha; diga isso no relato. As PAs que saíram nas planilhas entram no controle de carga (`_historico.json`). Para teste, use `--sem-historico` e `--pasta-saida <pasta>`. No modo por período, o relatório não traz a célula, e sai uma planilha só, "Vivo e Vivo ES".
 
-**Regras de classificação (definidas na v1.1, mantidas na v1.2):**
-- **Sentença justa/injusta**, considerando os dois campos da PA:
+**Regras de classificação (definidas na v1.1, ajustadas em 09/12/2026):**
+- **Sentença justa/injusta:** vale primeiro a **conclusão do advogado na Observação da PA**, lida pela IA no Prompt 3.
+  - DISPENSA → **Justa**; RECORRER → **Injusta**.
+  - Se a marca de sugestão ou o "Interpor Recurso ?" apontarem o contrário, vale a Observação e a linha vai para **conferir**, com as duas informações em "Sentença justa · motivo".
+  - Isso foi decidido em 09/12/2026. Nesse dia, em 2 de 4 PAs de MG, a advogada marcou "sugestão = Não" e escreveu na Observação que recomendava a dispensa; a planilha da equipe seguia o texto.
+  - Sem conclusão na Observação (vazia ou ambígua), vale a regra da marca:
 
 | Sugestão de dispensa (escritório) | Interpor Recurso ? | Coluna |
 |---|---|---|
@@ -135,9 +141,9 @@ Cada uma tem só as PAs analisadas da célula e uma aba Resumo própria. O Resum
 - **Má-fé:** "Sim" só com condenação expressa. Indícios, advertências, menções e pedidos rejeitados aparecem só em "Má-fé · detalhe".
 - **Ofício:** "Sim" sem trecho, ou com justificativa "DÚVIDA:", vai para conferir. A comunicação de custas em aberto à Procuradoria (Cadin, dívida ativa) conta como **Não** (validação de 26/11/2026); o trecho aparece em "Ofício · detalhe" como "não conta como ofício".
 - **Advogado monitorado:**
-  - O robô junta os advogados do eLaw, do cabeçalho e da IA.
+  - O robô junta os advogados de quatro fontes: a coluna "ADV. DA PARTE AUTORA" do próprio relatório (desde 09/12/2026), o campo Advogado Adverso do processo, o cabeçalho da decisão e a leitura da IA.
   - Compara primeiro a OAB e depois o nome completo. Nome de uma palavra só não é comparado.
-  - Só ATIVO conta. Um advogado INATIVO na lista vira "Não", com observação.
+  - **Todo advogado da lista conta como monitorado**, ATIVO ou INATIVO: a situação da planilha é ignorada (decisão de 09/12/2026). Antes, só ATIVO contava.
   - "ATERMAÇÃO" no campo Advogado Adverso do eLaw quer dizer parte sem advogado (Juizado). Sem advogado nas outras fontes, a linha fica "Não" e "Sem advogado (atermação)" (definido em 27/11/2026). Se a decisão citar advogado, ele é comparado normalmente e a linha ganha uma observação.
 
 ### 6. Entregar
@@ -156,7 +162,7 @@ Cada uma tem só as PAs analisadas da célula e uma aba Resumo própria. O Resum
 Quando alguém perguntar por que uma PA não apareceu no dia esperado (ou apareceu depois), rode:
 
 ```bash
-node scripts/diagnostico.mjs --pa <id da PA>          # ou --processo <número>
+node scripts/diagnostico.mjs --pa <id da PA>          # ou --processo <número>, ou --pasta <sequencial, como a equipe chama>
 node scripts/diagnostico.mjs --dia <AAAA-MM-DD>        # retrato de um dia: cada PA do relatório e o que aconteceu com ela
 ```
 

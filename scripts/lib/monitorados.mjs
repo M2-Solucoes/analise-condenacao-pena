@@ -1,6 +1,8 @@
 // Lista de advogados monitorados da Vivo — modelo "RELATÓRIO SIMPLES ADVOGADOS MONITORADOS NACIONAL",
 // aba "Lista Advs". Colunas (2026-11-11): NOME, ESTADO, REGIÃO DE ATUAÇÃO, OAB PRINCIPAL, SITUAÇÃO (na OAB),
-// OAB SUPLEMENTAR, LISTA (data de entrada), SITUAÇÃO (ATIVO/INATIVO, a última). Só ATIVO conta.
+// OAB SUPLEMENTAR, LISTA (data de entrada), SITUAÇÃO (ATIVO/INATIVO, a última).
+// Desde 09/12/2026 (decisão do Pablo): TODO advogado da lista conta como monitorado, ATIVO ou INATIVO. A situação
+// é lida, mas não decide nada. Antes, só ATIVO contava.
 import ExcelJS from 'exceljs';
 import { extrairOABs } from './textos.mjs';
 
@@ -56,15 +58,14 @@ export function comparar(advogados, lista) {
     }
     if (hit) achados.push({ adv, hit, via });
   }
-  const ativo = achados.find((x) => x.hit.ativo);
-  if (ativo) {
+  // qualquer advogado da lista conta, sem olhar a situação; a OAB vale mais que o nome
+  const achado = achados.find((x) => x.via === 'OAB') || achados[0];
+  if (achado) {
     return {
-      resultado: 'Sim', via: ativo.via, detalhe: `${ativo.hit.nome} (${ativo.hit.situacao})`,
-      obs: ativo.via === 'nome' ? 'advogado encontrado pelo nome, sem OAB: conferir' : '',
+      resultado: 'Sim', via: achado.via, detalhe: achado.hit.nome,
+      obs: achado.via === 'nome' ? 'advogado encontrado pelo nome, sem OAB: conferir' : '',
     };
   }
-  const inativo = achados[0];
-  if (inativo) return { resultado: 'Não', via: inativo.via, detalhe: `${inativo.hit.nome} (INATIVO)`, obs: 'advogado consta como INATIVO na lista da Vivo' };
   const curtos = advogados.every((a) => normNome(a.nome).split(' ').length < 2 && !(a.oabs || []).length);
   if (curtos) return { resultado: '', via: '', detalhe: '', obs: 'nome do advogado curto demais para comparar (sem OAB)' };
   return { resultado: 'Não', via: '', detalhe: '', obs: '' };

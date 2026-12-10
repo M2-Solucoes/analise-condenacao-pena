@@ -123,7 +123,7 @@ try {
       else if (!x.resultado) motivo = 'resultado da PA não preenchido (o robô só pega sentença)';
       else if (norm(x.resultado) !== 'SENTENCA') motivo = `resultado "${x.resultado}" (o robô só pega sentença)`;
       else { const h = jaEnviada(hist, x.paId, nomeLote); motivo = h ? `já saiu na planilha de ${h.data} (controle de carga)` : 'fora do lote'; }
-      log.pa({ paId: x.paId, processo: x.processo, celula: x.celula, status: x.status, resultado: x.resultado, cadastro: x.cadastroHora, atualizacao: x.atualizacao, decisao: 'fora', motivo });
+      log.pa({ paId: x.paId, processo: x.processo, pasta: x.npc, celula: x.celula, status: x.status, resultado: x.resultado, cadastro: x.cadastroHora, atualizacao: x.atualizacao, decisao: 'fora', motivo });
     }
     log.resumo({ modo, recurso: { ...infoRecurso, anteriores: anteriores.map((y) => y.paId) }, selecionadas: [...selecionada] });
     if (!pasSelecionadas.length) {
@@ -164,7 +164,7 @@ try {
     for (const r of cond.linhas) { const l = linhaDe(r); const k = soDigitos(l.processo); if (k) (porProcesso.get(k) || porProcesso.set(k, []).get(k)).push(l); }
     for (const pa of pasSelecionadas) {
       const cands = porProcesso.get(soDigitos(pa.processo)) || [];
-      const comum = { paId: pa.paId, processo: pa.processo, celula: pa.celula, status: pa.status, resultado: pa.resultado, cadastro: pa.cadastroHora, atualizacao: pa.atualizacao };
+      const comum = { paId: pa.paId, processo: pa.processo, pasta: pa.npc, celula: pa.celula, status: pa.status, resultado: pa.resultado, cadastro: pa.cadastroHora, atualizacao: pa.atualizacao };
       if (!cands.length) {
         semLinha.push(pa);
         log.pa({ ...comum, decisao: 'fora', motivo: `sem linha no Análise de Condenações (preenchimento de ${periodo?.de} a ${periodo?.ate}; ${cond.linhas.length} linha(s) exportadas); volta na próxima execução` });
