@@ -78,7 +78,7 @@ node scripts/exportar.mjs --diario
 ```
 
 O lote vai para `~/Projetos Claude/Análise de Condenações/<hoje>/`. O script:
-1. Exporta **"PA'S- Análise de Recurso"** (pasta PA), com Célula = Vivo e Vivo ES. Ele lista as PAs em status "Análise de Recurso", com o ID da PA. O modelo padrão desse relatório falha no eLaw ("coluna configurada 'AdvogadoAdverso'"); o script passa sozinho para a cópia global ("Cópia - PA'S- Análise de Recurso"), que exporta.
+1. Exporta **"PA'S- Análise de Recurso"** (pasta PA), com Célula = Vivo e Vivo ES. Ele lista as PAs em status "Análise de Recurso", com o ID da PA. O robô usa o modelo padrão. Se ele falhar no eLaw (como até o fim de novembro de 2026, com "coluna configurada 'AdvogadoAdverso'"), o script passa sozinho para a cópia global ("Cópia - PA'S- Análise de Recurso").
 2. Fica só com as de resultado **Sentença** e tira as que já saíram numa planilha de dia anterior (controle de carga). Mostra a conta por célula: de sentença, já enviadas, novas. Use `--incluir-anteriores` só para reprocessar de propósito.
 3. Exporta o **"Análise de Condenações"** (Período de Preenchimento: do cadastro da PA mais antiga até hoje) e fica só com as linhas dessas PAs, pelo número do processo.
 
@@ -199,7 +199,7 @@ Combine o horário e quem faz o login com o escritório. O Pablo decide antes de
 
 ## Limites conhecidos
 
-- **Modelo padrão quebrado:** o "PA'S- Análise de Recurso" padrão não exporta (erro do eLaw na coluna "Advogado da Outra Parte"). O robô usa a cópia global. Se o escritório corrigir o padrão, o robô volta a usá-lo sozinho.
+- **Modelo padrão do "PA'S- Análise de Recurso":** falhou no eLaw até o fim de novembro de 2026 (erro na coluna "Advogado da Outra Parte"). Em 09/12/2026 voltou a exportar, e o robô passou a usá-lo sem mudança no código. A cópia global continua como reserva, se o erro voltar.
 - **Sugestão de dispensa:** só no histórico da PA. Se o eLaw mudar o texto do log, a sugestão fica "sem registro", e a sentença justa, em branco para conferir.
 - **"Tipo de análise":** campo dinâmico da PA (hoje sempre "Viabilidade Recursal" nessa etapa). Fica registrado nas colunas de apoio, mas não filtra.
 - **PA sem linha no Análise de Condenações** (preenchimento fora do período ou relatório desatualizado): vai para as ocorrências do Resumo, fica fora da planilha e volta na próxima execução.
